@@ -121,3 +121,66 @@ fn a_reranker_does_not_generate_on_clean_pinyin() {
             .all(|c| c.kind != CandidateKind::Generated)
     );
 }
+
+/// 只认全拼的假生成器：按键是 `nihaoshijienihao` 才生成，别的按键什么都不给。
+struct FullPinyinOnly;
+
+impl SentenceScorer for FullPinyinOnly {
+    fn score(&self, _context: &str, _keys: &str, texts: &[&str]) -> Vec<f64> {
+        vec![-1.0; texts.len()]
+    }
+
+    fn generate(&self, keys: &str, _beam: usize, _max_chars: usize) -> Vec<String> {
+        if keys == "nihaoshijienihao" {
+            vec!["你好视界你好".to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn generates(&self) -> bool {
+        true
+    }
+}
+
+fn xiaohe_generating() -> Engine {
+    let dictionary = Dictionary::parse(
+        "你好\tni hao\t900000\n世界\tshi jie\t500000\n是\tshi\t900000\n节\tjie\t100000\n",
+    )
+    .unwrap();
+    let mut engine =
+        Engine::new(dictionary).with_sentence_scorer(Box::new(FullPinyinOnly), None, None, None);
+    engine.set_shuangpin(Some(Scheme::Xiaohe));
+    engine
+}
+
+/// 双拼先解成全拼再交给生成器：小鹤 `nihcuijpnihc` 按 `nihaoshijienihao` 生成，够长的排第一，上屏吃掉整段键。
+#[test]
+fn shuangpin_generates_from_decoded_full_pinyin() {
+    let mut engine = xiaohe_generating();
+    assert_eq!(
+        top(&mut engine, "nihcuijpnihc"),
+        [
+            ("你好视界你好".to_owned(), CandidateKind::Generated),
+            ("你好世界你好".to_owned(), CandidateKind::Sentence),
+        ]
+    );
+    let generated = engine.query().unwrap().candidates.items.remove(0);
+    assert_eq!(engine.commit(&generated), "你好视界你好");
+    assert!(engine.composition().is_empty());
+}
+
+/// 双拼末尾落单的一键还没敲完，不生成：生成器读不准半截音节。
+#[test]
+fn shuangpin_does_not_generate_with_an_unfinished_key() {
+    let mut engine = xiaohe_generating();
+    engine.set_input("nihcuijpnihcn");
+    let query = engine.query().unwrap();
+    assert!(
+        query
+            .candidates
+            .items
+            .iter()
+            .all(|c| c.kind != CandidateKind::Generated)
+    );
+}

@@ -27,7 +27,8 @@ impl Engine {
     /// 漏网的是「英文词本身就是合法拼音、连纠错都不用」那种（`zhegeapihenhaoyong` 的 `api` 读成 `a pi`），
     /// 光看切分分不出来，要等整句评测给出「生成常态参与排序」的结论再说。
     ///
-    /// 双拼 / 注音不走：它们的按键不是模型训练时见过的那套字母。
+    /// 注音不走：它的按键不是模型训练时见过的那套字母。双拼先解成全拼再交给模型：
+    /// 只在整段解完、每个音节都完整、没纠错时生成（见 [`Self::model_keys`]），按键缓存与上屏都照旧按整段作用域算。
     pub(in crate::engine) fn generated_sentence_candidates(
         &self,
         best: &Segmentation,
@@ -35,11 +36,14 @@ impl Engine {
         corrected: bool,
         sentences: &[Candidate],
     ) -> (Vec<Candidate>, bool) {
-        if keys.len() < MIN_GENERATED_LETTERS
-            || self.shuangpin.is_some()
-            || self.zhuyin
-            || !keys.bytes().all(|b| b.is_ascii_lowercase())
-        {
+        if self.zhuyin {
+            return (Vec::new(), false);
+        }
+        let Some(keys) = self.model_keys(best, keys, corrected) else {
+            return (Vec::new(), false);
+        };
+        let keys = keys.as_ref();
+        if keys.len() < MIN_GENERATED_LETTERS || !keys.bytes().all(|b| b.is_ascii_lowercase()) {
             return (Vec::new(), false);
         }
         // 上面已经保证整段都是小写字母，没有 `'`，`letters()` 与字节长度可比
@@ -71,5 +75,31 @@ impl Engine {
             });
         }
         (out, lead)
+    }
+
+    /// 交给模型的那段字母：全拼原样用按键；双拼用 `best` 解出来的全拼连写（`nihkuh` → `nihaokuai`）。
+    /// 双拼下只有某条读法把整段键解完、解出的切分正是 `best`、每个音节都完整、也没纠错时才给，
+    /// 否则 `None`：半截音节与解不动的键模型读不准，词图在那儿有补全兜着。
+    fn model_keys<'k>(
+        &self,
+        best: &Segmentation,
+        keys: &'k str,
+        corrected: bool,
+    ) -> Option<std::borrow::Cow<'k, str>> {
+        if self.shuangpin.is_none() {
+            return Some(std::borrow::Cow::Borrowed(keys));
+        }
+        if corrected || best.syllables.is_empty() || best.incomplete_count() != 0 {
+            return None;
+        }
+        let whole = self.decode_readings(keys).iter().any(|reading| {
+            reading.tail().is_empty()
+                && reading
+                    .segmentation()
+                    .is_some_and(|s| s.syllables == best.syllables)
+        });
+        whole.then(|| {
+            std::borrow::Cow::Owned(best.syllables.iter().map(|s| s.text.as_str()).collect())
+        })
     }
 }
