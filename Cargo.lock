@@ -4123,7 +4123,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-linux-server"
-version = "0.3.6-dev"
+version = "0.3.6-moon.1"
 dependencies = [
  "libc",
  "qingjian-core",
@@ -4268,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "qingjian-settings"
-version = "0.3.6-dev"
+version = "0.3.6-moon.1"
 dependencies = [
  "bamboo-slip",
  "bamboo-slip-i18n",
